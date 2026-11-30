@@ -1,0 +1,21 @@
+{
+  "sources": [
+    { "name": "LaMovie", "url": "https://lamovie.me", "enabled": true },
+    { "name": "CineHDPlus", "url": "https://cinehdplus.org", "enabled": true },
+    { "name": "GNula", "url": "https://ver.gnula.one", "enabled": true }
+  ],
+  "downloadPath": "downloads",
+  "organization": {
+    "movies": "Películas",
+    "series": "Series",
+    "includeYear": true,
+    "includeQuality": true
+  },
+  "language": "latino",
+  "quality": "1080p",
+  "ytDlpOptions": {
+    "format": "auto",
+    "retries": 10,
+    "concurrentFragments": 8
+  }
+}

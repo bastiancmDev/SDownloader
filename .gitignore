@@ -1,0 +1,24 @@
+# Binarios descargables (se instalan solos con start.bat)
+vendor/
+bin/
+
+# Descargas y temporales
+downloads/
+.tmp/
+.pipcache/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Restos de yt-dlp
+*.part
+*.ytdl
+
+# Sistema
+Thumbs.db
+desktop.ini
+.DS_Store

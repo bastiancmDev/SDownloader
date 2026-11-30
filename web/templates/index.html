@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Netflix Propio</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
+<style>
+  :root { --red: #E50914; --bg: #141414; --panel: #1c1c1c; --muted: #9a9a9a; }
+  body { background: var(--bg); color: #f5f5f5; font-family: "Segoe UI", Helvetica, Arial, sans-serif; }
+  .navbar { background: #000; border-bottom: 1px solid #262626; }
+  .brand { color: var(--red); font-weight: 800; letter-spacing: .5px; font-size: 1.35rem; }
+  .brand small { color: #777; font-weight: 400; font-size: .7rem; letter-spacing: 0; }
+  .form-control, .form-select { background: #2a2a2a; border: 1px solid #3a3a3a; color: #fff; }
+  .form-control:focus, .form-select:focus { background: #303030; color: #fff; border-color: var(--red); box-shadow: none; }
+  .form-control::placeholder { color: #7a7a7a; }
+  .btn-red { background: var(--red); color: #fff; border: 0; font-weight: 600; }
+  .btn-red:hover { background: #b6070f; color: #fff; }
+  .btn-ghost { background: #2a2a2a; border: 1px solid #3a3a3a; color: #ddd; }
+  .btn-ghost:hover { background: #343434; color: #fff; }
+  .card-movie { background: var(--panel); border: 1px solid #2a2a2a; border-radius: 10px; overflow: hidden;
+                height: 100%; transition: transform .18s, border-color .18s; cursor: pointer; }
+  .card-movie:hover { transform: translateY(-3px); border-color: var(--red); }
+  .poster { width: 100%; aspect-ratio: 2/3; object-fit: cover; background: #262626; }
+  .card-body-sm { padding: .6rem .7rem; }
+  .title-sm { font-size: .85rem; font-weight: 600; line-height: 1.2;
+              display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .meta-sm { font-size: .72rem; color: var(--muted); }
+  .badge-src { font-size: .62rem; padding: .18rem .4rem; border-radius: 4px; background: var(--red); }
+  .badge-src.gnula { background: #2563eb; }
+  .badge-src.lamovie { background: #059669; }
+  .panel { background: var(--panel); border: 1px solid #2a2a2a; border-radius: 12px; padding: 1rem 1.1rem; }
+  .progress { background: #2b2b2b; height: 20px; }
+  .progress-bar { background: var(--red); font-size: .7rem; }
+  .server-item { display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+                 background: #232323; border: 1px solid #333; border-radius: 9px; padding: .6rem .8rem; margin-bottom: .5rem; }
+  .server-item:hover { border-color: var(--red); }
+  .lang-dot { font-size: .68rem; padding: .15rem .45rem; border-radius: 999px; background: #3a3a3a; color: #ddd; }
+  .lang-dot.lat { background: #14532d; color: #86efac; }
+  .tab-btn { color: #bbb; background: none; border: 0; border-bottom: 2px solid transparent; padding: .55rem .9rem; font-weight: 600; }
+  .tab-btn.active { color: #fff; border-bottom-color: var(--red); }
+  .job { background: #232323; border: 1px solid #333; border-radius: 10px; padding: .75rem .9rem; margin-bottom: .65rem; }
+  .job small { color: var(--muted); }
+  .empty { color: #666; text-align: center; padding: 2.5rem 0; }
+  .log { font-family: Consolas, monospace; font-size: .68rem; color: #8a8a8a; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+
+<nav class="navbar navbar-expand-lg">
+  <div class="container">
+    <span class="brand"><i class="bi bi-film"></i> Netflix Propio <small>· Jellyfin</small></span>
+    <div class="d-flex gap-2 ms-auto">
+      <button class="tab-btn active" data-tab="search"><i class="bi bi-search"></i> Buscar</button>
+      <button class="tab-btn" data-tab="downloads"><i class="bi bi-download"></i> Descargas</button>
+      <button class="tab-btn" data-tab="library"><i class="bi bi-collection-play"></i> Biblioteca</button>
+    </div>
+  </div>
+</nav>
+
+<div class="container py-4">
+
+  <!-- BUSCAR -->
+  <section id="tab-search">
+    <div class="row justify-content-center">
+      <div class="col-lg-8">
+        <div class="input-group input-group-lg mb-2">
+          <input id="q" class="form-control" placeholder="Título de la película…" autocomplete="off" autofocus>
+          <select id="source" class="form-select" style="max-width:150px">
+            <option value="all">Todas</option>
+            <option value="lamovie">LaMovie</option>
+            <option value="cinehdplus">CineHDPlus</option>
+            <option value="gnula">GNula</option>
+          </select>
+          <button id="btn-search" class="btn btn-red px-4"><i class="bi bi-search"></i> Buscar</button>
+        </div>
+        <div class="text-center meta-sm mb-3">Todo en latino · se descarga a la carpeta de Jellyfin</div>
+      </div>
+    </div>
+
+    <div id="search-status" class="text-center meta-sm my-3"></div>
+    <div id="results" class="row g-3"></div>
+  </section>
+
+  <!-- DESCARGAS -->
+  <section id="tab-downloads" class="d-none">
+    <h5 class="mb-3">Descargas activas</h5>
+    <div id="jobs"></div>
+  </section>
+
+  <!-- BIBLIOTECA -->
+  <section id="tab-library" class="d-none">
+    <div class="row g-3 mb-3">
+      <div class="col-4"><div class="panel text-center"><div class="h3 mb-0" id="lib-movies">0</div><small class="meta-sm">Películas</small></div></div>
+      <div class="col-4"><div class="panel text-center"><div class="h3 mb-0" id="lib-series">0</div><small class="meta-sm">Series</small></div></div>
+      <div class="col-4"><div class="panel text-center"><div class="h3 mb-0" id="lib-size">0 GB</div><small class="meta-sm">Total</small></div></div>
+    </div>
+    <div class="panel">
+      <div class="meta-sm mb-2" id="lib-path"></div>
+      <div id="lib-items"></div>
+    </div>
+  </section>
+</div>
+
+<!-- Modal servidores -->
+<div class="modal fade" id="modal-servers" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content" style="background:#1c1c1c;border:1px solid #333;border-radius:12px">
+      <div class="modal-header border-0">
+        <div>
+          <div class="h6 mb-0" id="ms-title"></div>
+          <small class="meta-sm" id="ms-sub"></small>
+        </div>
+        <button class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" id="ms-body"></div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script>
+const state = { results: [], activeJob: null, timer: null };
+const modal = new bootstrap.Modal(document.getElementById('modal-servers'));
+
+/* ---------- tabs ---------- */
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    ['search', 'downloads', 'library'].forEach(t =>
+      document.getElementById('tab-' + t).classList.toggle('d-none', t !== btn.dataset.tab));
+    if (btn.dataset.tab === 'library') loadLibrary();
+    if (btn.dataset.tab === 'downloads') pollJobs();
+  };
+});
+
+/* ---------- búsqueda ---------- */
+const input = document.getElementById('q');
+document.getElementById('btn-search').onclick = search;
+input.addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
+
+async function search() {
+  const q = input.value.trim();
+  if (!q) return;
+  const status = document.getElementById('search-status');
+  const results = document.getElementById('results');
+  results.innerHTML = '';
+  status.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Buscando en las 3 fuentes…';
+
+  try {
+    const src = document.getElementById('source').value;
+    const r = await fetch(`/api/search?q=${encodeURIComponent(q)}&source=${src}`);
+    const data = await r.json();
+    if (data.error) throw new Error(data.error);
+    state.results = data.results || [];
+    render(state.results);
+    status.textContent = state.results.length
+      ? `${state.results.length} resultados`
+      : 'Sin resultados';
+  } catch (err) {
+    status.textContent = '';
+    Swal.fire('Error', String(err.message || err), 'error');
+  }
+}
+
+function render(results) {
+  const box = document.getElementById('results');
+  if (!results.length) { box.innerHTML = '<div class="empty">Nada encontrado</div>'; return; }
+  box.innerHTML = results.map((m, i) => `
+    <div class="col-6 col-md-4 col-lg-3 col-xl-2">
+      <div class="card-movie" data-idx="${i}">
+        <img class="poster" loading="lazy" src="${m.poster || 'data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22300%22 height=%22450%22><rect width=%22300%22 height=%22450%22 fill=%22%23262626%22/><text x=%22150%22 y=%22230%22 fill=%22%23555%22 font-size=%2220%22 text-anchor=%22middle%22>Sin póster</text></svg>'}" alt="">
+        <div class="card-body-sm">
+          <div class="title-sm">${escapeHtml(m.title)}</div>
+          <div class="d-flex justify-content-between align-items-center mt-1">
+            <span class="meta-sm">${m.year || ''}</span>
+            <span class="badge-src ${m.source.toLowerCase().replace(/[^a-z]/g, '')}">${m.source}</span>
+          </div>
+        </div>
+      </div>
+    </div>`).join('');
+
+  box.querySelectorAll('.card-movie').forEach(card => {
+    card.onclick = () => openServers(state.results[+card.dataset.idx]);
+  });
+}
+
+/* ---------- servidores ---------- */
+async function openServers(movie) {
+  document.getElementById('ms-title').textContent = movie.title + (movie.year ? ` (${movie.year})` : '');
+  document.getElementById('ms-sub').textContent = movie.source;
+  const body = document.getElementById('ms-body');
+  body.innerHTML = '<div class="text-center py-3"><span class="spinner-border spinner-border-sm me-2"></span>Buscando servidores…</div>';
+  modal.show();
+
+  try {
+    const r = await fetch('/api/servers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ result: movie })
+    });
+    const data = await r.json();
+    const servers = data.servers || [];
+    if (data.error) throw new Error(data.error);
+    if (!servers.length) { body.innerHTML = '<div class="empty">Sin servidores disponibles</div>'; return; }
+
+    body.innerHTML = servers.map((s, i) => `
+      <div class="server-item">
+        <div>
+          <div class="fw-semibold">${escapeHtml(s.name)}</div>
+          <span class="lang-dot ${s.lang === 'Latino' ? 'lat' : ''}">${escapeHtml(s.lang)}</span>
+        </div>
+        <button class="btn btn-red btn-sm" data-i="${i}">
+          <i class="bi bi-download"></i> Descargar
+        </button>
+      </div>`).join('') +
+      `<button class="btn btn-ghost w-100 mt-2" id="dl-all"><i class="bi bi-lightning-charge"></i> Automático (todos)</button>`;
+
+    body.querySelectorAll('button[data-i]').forEach(btn => {
+      btn.onclick = () => startDownload(movie, [servers[+btn.dataset.i].url]);
+    });
+    document.getElementById('dl-all').onclick = () => startDownload(movie, servers.map(s => s.url));
+  } catch (err) {
+    body.innerHTML = `<div class="text-danger small">${escapeHtml(String(err.message || err))}</div>`;
+  }
+}
+
+/* ---------- descargar ---------- */
+async function startDownload(movie, urls) {
+  modal.hide();
+  try {
+    const r = await fetch('/api/download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: movie.title, year: movie.year, urls })
+    });
+    const data = await r.json();
+    if (data.error) throw new Error(data.error);
+    state.activeJob = data.job.id;
+    document.querySelector('[data-tab="downloads"]').click();
+    pollJobs();
+  } catch (err) {
+    Swal.fire('Error', String(err.message || err), 'error');
+  }
+}
+
+/* ---------- estado descargas ---------- */
+async function pollJobs() {
+  try {
+    const r = await fetch('/api/jobs');
+    const data = await r.json();
+    renderJobs(data.jobs || []);
+  } catch (e) { /* silencio */ }
+  clearTimeout(state.timer);
+  state.timer = setTimeout(() => {
+    const tab = document.querySelector('.tab-btn.active').dataset.tab;
+    if (tab === 'downloads') pollJobs();
+  }, 1500);
+}
+
+function renderJobs(jobs) {
+  const box = document.getElementById('jobs');
+  if (!jobs.length) { box.innerHTML = '<div class="empty">Sin descargas todavía</div>'; return; }
+  box.innerHTML = jobs.map(j => {
+    const pct = j.percent || 0;
+    const bar = `<div class="progress mb-1"><div class="progress-bar" style="width:${pct}%">${pct}%</div></div>`;
+    const info = [];
+    if (j.total_mb) info.push(`${j.downloaded_mb} / ${j.total_mb} MB`);
+    else if (j.downloaded_mb) info.push(`${j.downloaded_mb} MB`);
+    if (j.speed) info.push(j.speed);
+    if (j.eta) info.push('ETA ' + j.eta);
+    const badge = {
+      completado: 'bg-success', error: 'bg-danger', descargando: 'bg-primary',
+      resolviendo: 'bg-warning text-dark', en_cola: 'bg-secondary',
+      uniendo: 'bg-info text-dark'
+    }[j.status] || 'bg-secondary';
+    return `<div class="job">
+      <div class="d-flex justify-content-between align-items-start mb-1">
+        <div><span class="fw-semibold">${escapeHtml(j.title)}</span>
+          <span class="meta-sm">${j.year || ''}</span></div>
+        <span class="badge ${badge}">${j.status}</span>
+      </div>
+      ${['descargando', 'completado', 'uniendo'].includes(j.status) ? bar : ''}
+      <small>${info.join(' · ')}</small>
+      ${j.error ? `<div class="text-danger small mt-1">${escapeHtml(j.error)}</div>` : ''}
+      ${j.file ? `<div class="meta-sm mt-1 text-truncate"><i class="bi bi-file-earmark-check"></i> ${escapeHtml(j.file)}</div>` : ''}
+      ${j.log && j.status !== 'completado' ? `<div class="log mt-1">${escapeHtml(j.log.join('\n'))}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+/* ---------- biblioteca ---------- */
+async function loadLibrary() {
+  try {
+    const r = await fetch('/api/library');
+    const d = await r.json();
+    document.getElementById('lib-movies').textContent = d.movies;
+    document.getElementById('lib-series').textContent = d.series;
+    document.getElementById('lib-size').textContent = d.total_size_gb + ' GB';
+    document.getElementById('lib-path').textContent = d.download_path;
+    const items = d.items || [];
+    document.getElementById('lib-items').innerHTML = items.length
+      ? items.map(i => `<div class="d-flex justify-content-between border-bottom border-secondary py-2">
+          <div><div class="small">${escapeHtml(i.name)}</div>
+            <div class="meta-sm">${escapeHtml(i.folder)}</div></div>
+          <div class="meta-sm text-end">${i.size_gb} GB<br>${i.modified}</div>
+        </div>`).join('')
+      : '<div class="empty">Aún no hay archivos</div>';
+  } catch (e) { /* silencio */ }
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+pollJobs();
+</script>
+</body>
+</html>
