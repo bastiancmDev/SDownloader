@@ -172,10 +172,9 @@ def servers_cinehdplus(url, result=None):
             '_priority': priority,
         })
 
-    found.sort(key=lambda s: (s['_priority'], s['name']))
     for s in found:
         s.pop('_priority', None)
-    return found
+    return _rank_servers(found)
 
 
 # --------------------------------------------------------------------------
@@ -209,6 +208,69 @@ def search_gnula(query, limit=20):
     return out
 
 
+# Players (players que suelen resolver sin problemas, en orden de preferencia)
+GOOD_HOSTS = ('voe', 'vidara', 'uqload', 'vimeos', 'dood', 'streamtape',
+              'mxdrop', 'waaw', 'netu', 'streamplay')
+
+
+def _rank_servers(servers):
+    """Latino primero y, dentro de cada idioma, los hosts más fiables."""
+    def key(server):
+        host = (server.get('host') or server.get('url') or '').lower()
+        lang_rank = 0 if server.get('lang') == 'Latino' else 1
+        host_rank = next((i for i, good in enumerate(GOOD_HOSTS) if good in host),
+                         len(GOOD_HOSTS))
+        return (lang_rank, host_rank)
+
+    servers.sort(key=key)
+    uniq, seen = [], set()
+    for s in servers:
+        if s['url'] in seen:
+            continue
+        seen.add(s['url'])
+        uniq.append(s)
+    return uniq
+
+
+# Players que en realidad son una lista de servidores (no reproducen nada).
+LIST_PLAYERS = ('fiuxy', 'cuevana.ac/play', 'player.cuevana', 'links.')
+
+
+def _expand_list_player(url, lang='Latino'):
+    """Desdobla un player-listado en los servidores reales que contiene."""
+    try:
+        page = _get(url).text
+    except Exception as exc:  # noqa: BLE001
+        print(f'[expand] {url}: {exc}')
+        return []
+
+    found, seen = [], set()
+    candidates = re.findall(r'data-src="([^"]+)"', page) + \
+                 re.findall(r'<iframe[^>]+src="([^"]+)"', page, re.I)
+    for raw in candidates:
+        embed = html.unescape(raw)
+        if not embed.startswith('http'):
+            continue
+        embed_lang = lang
+        if 'lang=SUB' in embed.upper():
+            embed_lang = 'Subtitulado'
+        elif 'lang=LAT' in embed.upper():
+            embed_lang = 'Latino'
+        clean = embed.split('#')[0]
+        if clean in seen or clean.rstrip('/') == url.rstrip('/'):
+            continue
+        seen.add(clean)
+        host = re.sub(r'^https?://', '', clean).split('/')[0]
+        found.append({
+            'name': host.split('.')[0].title(),
+            'host': host,
+            'lang': embed_lang,
+            'url': clean,
+            'kind': 'embed',
+        })
+    return found
+
+
 def servers_gnula(url, result=None):
     try:
         page = _get(url).text
@@ -238,6 +300,14 @@ def servers_gnula(url, result=None):
         if embed_clean in seen:
             continue
         seen.add(embed_clean)
+
+        # Algunos "servidores" son en realidad un listado de otros servidores.
+        if any(marker in embed_clean.lower() for marker in LIST_PLAYERS):
+            expanded = _expand_list_player(embed_clean, lang)
+            if expanded:
+                servers.extend(expanded)
+                continue
+
         host = re.sub(r'^https?://', '', embed_clean).split('/')[0]
         servers.append({
             'name': host.split('.')[0].title(),
@@ -245,13 +315,10 @@ def servers_gnula(url, result=None):
             'lang': lang,
             'url': embed_clean,
             'kind': 'embed',
-            '_priority': 0 if lang == 'Latino' else 1,
         })
 
-    servers.sort(key=lambda s: s['_priority'])
-    for s in servers:
-        s.pop('_priority', None)
-    return servers
+    # Latino primero, y sin duplicados
+    return _rank_servers(servers)
 
 
 # --------------------------------------------------------------------------

@@ -86,9 +86,38 @@ def _is_ad(url):
     return any(h in low for h in AD_HINTS)
 
 
+def _candidate_links(page):
+    """URLs de servidores incrustadas en una página-listado."""
+    try:
+        raw = page.evaluate("""() => {
+            const out = [];
+            document.querySelectorAll('[data-src],[data-url],[data-file]').forEach(el => {
+                const v = el.getAttribute('data-src') || el.getAttribute('data-url') || el.getAttribute('data-file');
+                if (v && /^https?:/i.test(v)) out.push(v);
+            });
+            document.querySelectorAll('iframe[src]').forEach(el => {
+                if (/^https?:/i.test(el.src)) out.push(el.src);
+            });
+            return out;
+        }""")
+    except Exception:
+        return []
+    seen, out = set(), []
+    for u in raw or []:
+        u = u.split('#')[0]
+        if u in seen:
+            continue
+        seen.add(u)
+        out.append(u)
+    return out
+
+
 def resolve(embed_url, timeout=45, referer=None, click=True):
     """
     Abre `embed_url` y devuelve el primer stream de vídeo real.
+
+    Si la página es en realidad una lista de servidores (fiuxy, cuevana…),
+    navega al primero y sigue esperando.
 
     Retorna dict: {'stream': url, 'referer': ..., 'user_agent': ...} o None.
     """
@@ -110,6 +139,12 @@ def resolve(embed_url, timeout=45, referer=None, click=True):
             mp4.append(url)
 
     page.on('request', on_request)
+
+    def wait_for_media(seconds):
+        deadline = time.time() + seconds
+        while time.time() < deadline and not hls and not mp4:
+            page.wait_for_timeout(400)
+
     try:
         page.goto(embed_url, timeout=30000, wait_until='domcontentloaded')
     except Exception:
@@ -124,9 +159,26 @@ def resolve(embed_url, timeout=45, referer=None, click=True):
                 pass
             page.wait_for_timeout(1500)
 
-    deadline = time.time() + timeout
-    while time.time() < deadline and not hls and not mp4:
-        page.wait_for_timeout(400)
+    wait_for_media(timeout)
+
+    # Página-listado: entrar al primer servidor y seguir esperando.
+    if not hls and not mp4:
+        for candidate in _candidate_links(page)[:3]:
+            if candidate.rstrip('/') == embed_url.rstrip('/'):
+                continue
+            try:
+                page.goto(candidate, timeout=30000, wait_until='domcontentloaded')
+            except Exception:
+                continue
+            for _ in range(2):
+                try:
+                    page.mouse.click(640, 360)
+                except Exception:
+                    pass
+                page.wait_for_timeout(1200)
+            wait_for_media(20)
+            if hls or mp4:
+                break
 
     page_referer = page.url or embed_url
     page_title = ''
