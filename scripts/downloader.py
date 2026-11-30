@@ -216,7 +216,13 @@ class DownloadManager:
             'PROG|%(progress.downloaded_bytes)s|%(progress.total_bytes_estimate)s|'
             '%(progress.speed)s|%(progress.eta)s',
             '-f', fmt,
-            '-o', str(Path(target_dir) / (base + '.%(ext)s')),
+            # Los fragmentos (.part-FragNNN) se escriben en la carpeta temporal
+            # local y solo el archivo terminado llega a la biblioteca: así
+            # OneDrive / Jellyfin no procesan miles de archivos intermedios.
+            # El nombre de salida debe ser relativo para que yt-dlp use `-P`.
+            '-P', f'home:{target_dir}',
+            '-P', f'temp:{stream_resolver.YTDLP_TMP}',
+            '-o', base + '.%(ext)s',
             '--user-agent', found.get('user_agent', ''),
         ]
         if has_ffmpeg:

@@ -86,10 +86,10 @@ def api_quality():
         return jsonify(cached['value'])
 
     try:
+        # Sin reintento: cada intento ocupa un navegador del pool varios segundos
+        # y retrasa al resto de servidores (y a las descargas). El fallo solo se
+        # cachea 5 min, así que reabrir la película lo vuelve a intentar.
         found = resolver.resolve(url, timeout=14, referer=referer, fast=True)
-        if not found or not found.get('stream'):
-            # Un reintento: algunos reproductores fallan la primera carga
-            found = resolver.resolve(url, timeout=14, referer=referer, fast=True)
     except Exception as exc:  # noqa: BLE001
         return jsonify({'error': str(exc)[:160]})
 

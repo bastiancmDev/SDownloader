@@ -241,7 +241,7 @@ async function openServers(movie) {
 async function probeQualities(servers) {
   const queue = servers.map((s, i) => ({ s, i }));
   const workers = [];
-  const CONCURRENCY = 3;
+  const CONCURRENCY = 2;  // igual a BROWSER_WORKERS en resolver.py
 
   async function worker() {
     while (queue.length) {

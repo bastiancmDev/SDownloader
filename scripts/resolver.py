@@ -8,10 +8,13 @@ ofuscado, por lo que interceptar la petición HLS del navegador es el método
 más fiable.
 """
 
+import glob
 import os
+import shutil
 import sys
 import time
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.dirname(HERE)
@@ -19,9 +22,54 @@ VENDOR = os.path.join(BASE, 'vendor')
 if os.path.isdir(VENDOR) and VENDOR not in sys.path:
     sys.path.insert(0, VENDOR)
 
-# Playwright crea directorios temporales; los redirigimos a una carpeta local
-_TMP = os.path.join(BASE, '.tmp')
+import subprocess  # noqa: E402
+
+# Temporales locales fuera del proyecto: si el proyecto está en OneDrive,
+# sincronizar miles de archivos de perfil de Edge / fragmentos de yt-dlp
+# ralentiza todo el equipo.
+LOCAL_DIR = os.path.join(
+    os.environ.get('LOCALAPPDATA') or os.path.join(BASE, '.tmp-local'), 'SDownloader')
+YTDLP_TMP = os.path.join(LOCAL_DIR, 'yt-dlp')
+_PROJECT_TMP = os.path.join(BASE, '.tmp')
+
+
+def _node_can_write(folder):
+    """
+    El node.exe de Playwright a veces no puede escribir fuera del proyecto
+    (antivirus / políticas de Windows), aunque Python sí. Se comprueba de verdad.
+    """
+    node = os.path.join(VENDOR, 'playwright', 'driver', 'node.exe')
+    if not os.path.isfile(node):
+        return True
+    script = ("const fs=require('fs'),p=require('path');"
+              "const d=fs.mkdtempSync(p.join(process.argv[1],'probe-'));fs.rmdirSync(d)")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        res = subprocess.run([node, '-e', script, folder], capture_output=True, timeout=15,
+                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        return res.returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _pick_tmp():
+    local = os.path.join(LOCAL_DIR, 'tmp')
+    if _node_can_write(local):
+        return local
+    print('[resolver] Playwright no puede escribir en', local, '-> usando', _PROJECT_TMP)
+    return _PROJECT_TMP
+
+
+_TMP = _pick_tmp()
 os.makedirs(_TMP, exist_ok=True)
+os.makedirs(YTDLP_TMP, exist_ok=True)
+
+# Perfiles de navegador de ejecuciones anteriores: al arrancar no hay ninguno
+# vivo, y se acumulaban por cientos (GB y miles de archivos).
+for _dir in {_TMP, _PROJECT_TMP}:
+    for _old in glob.glob(os.path.join(_dir, 'playwright*')):
+        shutil.rmtree(_old, ignore_errors=True)
+
 os.environ['TMP'] = _TMP
 os.environ['TEMP'] = _TMP
 os.environ['TMPDIR'] = _TMP
@@ -38,7 +86,12 @@ AD_HINTS = ('jugabet', 'preroll', 'amd-cdn-1.ffb7df5a', 'vast', 'doubleclick', '
 
 
 class _Browser:
-    """Un navegador por hilo (los objetos sync de Playwright no son thread-safe)."""
+    """
+    Un navegador por hilo (los objetos sync de Playwright no son thread-safe).
+
+    Solo se usa desde los hilos fijos de `_POOL`, así que nunca hay más de
+    `BROWSER_WORKERS` navegadores vivos, aunque Flask cree un hilo por petición.
+    """
 
     _local = threading.local()
 
@@ -79,6 +132,19 @@ class _Browser:
         except Exception:
             pass
         state.browser = None
+        try:
+            if getattr(state, 'pw', None) is not None:
+                state.pw.stop()
+        except Exception:
+            pass
+        state.pw = None
+
+
+# Hilos fijos dueños de los navegadores: cada uno mantiene el suyo y lo reutiliza.
+BROWSER_WORKERS = 2
+_POOL = ThreadPoolExecutor(max_workers=BROWSER_WORKERS, thread_name_prefix='browser')
+_pool_lock = threading.Lock()
+_pool_closed = False
 
 
 def _is_ad(url):
@@ -187,12 +253,31 @@ def resolve(embed_url, timeout=45, referer=None, click=True, fast=False):
             'is_hls': '.m3u8' in direct,
         }
 
+    with _pool_lock:
+        if _pool_closed:
+            raise RuntimeError('el resolvedor se está cerrando')
+        future = _POOL.submit(_resolve_in_browser, embed_url, timeout, referer, click, fast)
+    return future.result()
+
+
+def _resolve_in_browser(embed_url, timeout, referer, click, fast):
+    """Parte de `resolve` que usa el navegador. Corre siempre en un hilo de `_POOL`."""
     browser = _Browser.get()
     context = browser.new_context(
         user_agent=UA,
         viewport={'width': 1280, 'height': 720},
         extra_http_headers={'Referer': referer} if referer else None,
     )
+    try:
+        return _capture(context, embed_url, timeout, click, fast)
+    finally:
+        try:
+            context.close()
+        except Exception:
+            pass
+
+
+def _capture(context, embed_url, timeout, click, fast):
     page = context.new_page()
     hls, mp4 = [], []
 
@@ -266,11 +351,6 @@ def resolve(embed_url, timeout=45, referer=None, click=True, fast=False):
     except Exception:
         pass
 
-    try:
-        context.close()
-    except Exception:
-        pass
-
     stream = (hls or mp4 or [None])[0]
     if not stream:
         return None
@@ -299,7 +379,30 @@ def resolve_any(embed_urls, timeout=45, referer=None):
 
 
 def shutdown():
-    _Browser.close()
+    """Cierra el navegador de cada hilo del pool y el propio pool."""
+    global _pool_closed
+    with _pool_lock:
+        if _pool_closed:
+            return
+        _pool_closed = True
+
+    # Una tarea por hilo: la barrera obliga a que cada una caiga en un hilo distinto.
+    barrier = threading.Barrier(BROWSER_WORKERS)
+
+    def close_here():
+        try:
+            barrier.wait(timeout=10)
+        except threading.BrokenBarrierError:
+            pass
+        _Browser.close()
+
+    futures = [_POOL.submit(close_here) for _ in range(BROWSER_WORKERS)]
+    for fut in futures:
+        try:
+            fut.result(timeout=30)
+        except Exception:
+            pass
+    _POOL.shutdown(wait=False, cancel_futures=True)
 
 
 if __name__ == '__main__':
