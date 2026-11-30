@@ -10,6 +10,10 @@ donde `url` es la página/embed del que se obtienen los servidores.
 
 import re
 import html
+import base64
+import codecs
+from urllib.parse import urljoin
+
 import requests
 
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -17,6 +21,10 @@ UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
 
 SESSION = requests.Session()
 SESSION.headers.update({'User-Agent': UA})
+
+# Prefijo del "anonimizador" de CineHDPlus: player.php -> goto -> rd -> go_ddh
+# -> redir_ddh -> (base64 + rot13) host final.
+IR_BASE = 'https://api.cinehdplus.org/ir/'
 
 CINEHDPLUS = 'https://cinehdplus.org'
 GNULA = 'https://ver.gnula.one'
@@ -269,6 +277,54 @@ def _expand_list_player(url, lang='Latino'):
             'kind': 'embed',
         })
     return found
+
+
+def cinehdplus_final_host(player_url, timeout=20):
+    """
+    Sigue el anonimizador de CineHDPlus hasta el host real (voe, mxdrop…).
+
+    Cadena: player.php -> goto.php -> rd.php -> go_ddh.php -> redir_ddh.php
+    El último paso devuelve un `vid` en base64 que, tras ROT13, es la URL final.
+    """
+    try:
+        r = _get(player_url, timeout=timeout)
+        m = re.search(r'href="(goto\.php\?h=[^"]+)"', r.text)
+        if not m:
+            return None
+        r = _get(urljoin(IR_BASE, m.group(1)), timeout=timeout)
+        m = re.search(r'name="url"\s+value="([^"]+)"', r.text)
+        if not m:
+            return None
+
+        p = SESSION.post(f'{IR_BASE}rd.php', data={'url': m.group(1)},
+                         timeout=timeout, allow_redirects=False)
+        location = p.headers.get('Location')
+        if not location:
+            return None
+
+        r = _get(urljoin(f'{IR_BASE}rd.php', location), timeout=timeout)
+        m_url = re.search(r'name="url"\s+value="([^"]+)"', r.text)
+        if not m_url:
+            ifr = re.search(r'<iframe[^>]+src="([^"]+)"', r.text, re.I)
+            return html.unescape(ifr.group(1)) if ifr else None
+        m_dl = re.search(r'name="dl"\s+value="([^"]*)"', r.text)
+
+        p = SESSION.post(f'{IR_BASE}redir_ddh.php',
+                         data={'url': m_url.group(1), 'dl': m_dl.group(1) if m_dl else '0'},
+                         timeout=timeout, allow_redirects=False)
+
+        m = re.search(r'id="vid"\s+name="vid"\s+value="([^"]+)"', p.text)
+        if m:
+            raw = base64.b64decode(m.group(1)).decode('utf-8', 'ignore')
+            return codecs.decode(raw, 'rot13')
+
+        ifr = re.search(r'<iframe[^>]+src="([^"]+)"', p.text, re.I)
+        if ifr:
+            return html.unescape(ifr.group(1))
+        return None
+    except Exception as exc:  # noqa: BLE001
+        print(f'[cinehdplus] cadena fallida: {exc}')
+        return None
 
 
 def servers_gnula(url, result=None):

@@ -112,6 +112,24 @@ def _candidate_links(page):
     return out
 
 
+def _unwrap(embed_url):
+    """
+    Convierte intermediarios conocidos en la URL del host real.
+
+    CineHDPlus usa un "anonimizador" de 5 saltos que se puede seguir por HTTP,
+    mucho más rápido y fiable que hacerlo con el navegador.
+    """
+    if 'api.cinehdplus.org/ir/player.php' in embed_url:
+        try:
+            import sources  # import local: evita ciclos al cargar módulos
+            final = sources.cinehdplus_final_host(embed_url)
+            if final:
+                return final, 'https://cinehdplus.org/'
+        except Exception as exc:  # noqa: BLE001
+            print(f'[resolver] cadena cinehdplus: {exc}')
+    return embed_url, None
+
+
 def resolve(embed_url, timeout=45, referer=None, click=True):
     """
     Abre `embed_url` y devuelve el primer stream de vídeo real.
@@ -121,6 +139,9 @@ def resolve(embed_url, timeout=45, referer=None, click=True):
 
     Retorna dict: {'stream': url, 'referer': ..., 'user_agent': ...} o None.
     """
+    embed_url, pre_referer = _unwrap(embed_url)
+    referer = referer or pre_referer
+
     browser = _Browser.get()
     context = browser.new_context(
         user_agent=UA,
