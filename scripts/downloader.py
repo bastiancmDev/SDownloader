@@ -17,8 +17,10 @@ from pathlib import Path
 
 try:
     from . import resolver as stream_resolver
+    from . import quality
 except ImportError:  # ejecutado como script suelto
     import resolver as stream_resolver
+    import quality
 
 HERE = Path(__file__).resolve().parent
 BASE_DIR = HERE.parent
@@ -99,6 +101,7 @@ class DownloadManager:
             'speed': '',
             'eta': '',
             'file': None,
+            'resolution': '',
             'error': None,
             'log': [],
             'created': time.time(),
@@ -177,6 +180,8 @@ class DownloadManager:
 
             final = self._finalize(target_dir, base)
             job['file'] = str(final) if final else str(target_dir)
+            if final:
+                job['resolution'] = quality.probe_file(final)
             job['status'] = 'completado'
             job['percent'] = 100.0
             job['finished'] = time.time()

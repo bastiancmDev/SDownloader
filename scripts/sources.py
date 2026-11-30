@@ -327,6 +327,43 @@ def cinehdplus_final_host(player_url, timeout=20):
         return None
 
 
+def direct_stream(embed_url, timeout=20):
+    """
+    Algunos hosts publican el MP4 directo en el HTML (StreamTape).
+
+    Evita abrir el navegador: más rápido y sin depender del anuncio previo.
+    """
+    if re.search(r'\.(mp4|m3u8)(\?|$)', embed_url, re.I):
+        return embed_url
+
+    try:
+        page = _get(embed_url, timeout=timeout).text
+    except Exception as exc:  # noqa: BLE001
+        print(f'[direct] {exc}')
+        return None
+
+    if 'streamtape' in embed_url.lower():
+        # El enlace viene partido en el HTML (/streamtape.to/get_video?...)
+        match = re.search(r'/streamtape\.[a-z]+/get_video\?[^"\'<>\s]+', page)
+        if match:
+            return 'https://' + html.unescape(match.group(0)).lstrip('/')
+
+    return None
+
+
+def verify_direct(url, referer=None, timeout=20):
+    """Comprueba que un enlace directo sirve vídeo de verdad (y no un error)."""
+    headers = {'Range': 'bytes=0-1023'}
+    if referer:
+        headers['Referer'] = referer
+    try:
+        r = SESSION.get(url, headers=headers, timeout=timeout)
+    except Exception:  # noqa: BLE001
+        return False
+    ctype = (r.headers.get('Content-Type') or '').lower()
+    return r.status_code in (200, 206) and ('video' in ctype or 'octet-stream' in ctype)
+
+
 def servers_gnula(url, result=None):
     try:
         page = _get(url).text

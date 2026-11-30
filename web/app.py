@@ -1,14 +1,16 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """
 Servidor web de Netflix Propio.
 
-Busca películas en LaMovie, CineHDPlus y GNula, resuelve el reproductor
-con un navegador headless y descarga el vídeo en la carpeta de Jellyfin.
+Busca pelÃ­culas en LaMovie, CineHDPlus y GNula, resuelve el reproductor
+con un navegador headless y descarga el vÃ­deo en la carpeta de Jellyfin.
 """
 
 import json
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
@@ -16,6 +18,7 @@ from flask import Flask, jsonify, render_template, request
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR / 'scripts'))
 
+import quality  # noqa: E402
 import sources  # noqa: E402
 from downloader import DownloadManager  # noqa: E402
 import resolver  # noqa: E402
@@ -24,6 +27,11 @@ CONFIG_PATH = BASE_DIR / 'config.json'
 
 app = Flask(__name__, template_folder='templates', static_folder='static')
 manager = DownloadManager(CONFIG_PATH)
+
+# CachÃ© de sondeos: la calidad de un servidor no cambia cada minuto.
+_quality_cache = {}
+_quality_lock = threading.Lock()
+QUALITY_TTL = 1800  # 30 min
 
 
 @app.route('/')
@@ -36,7 +44,7 @@ def api_search():
     query = (request.args.get('q') or '').strip()
     source = (request.args.get('source') or 'all').strip().lower()
     if not query:
-        return jsonify({'error': 'Consulta vacía'}), 400
+        return jsonify({'error': 'Consulta vacÃ­a'}), 400
 
     keys = None if source == 'all' else [source]
     try:
@@ -62,10 +70,53 @@ def api_servers():
     return jsonify({'servers': servers})
 
 
+@app.route('/api/quality', methods=['POST'])
+def api_quality():
+    """ResoluciÃ³n real que ofrece un servidor concreto."""
+    data = request.get_json(silent=True) or {}
+    url = (data.get('url') or '').strip()
+    referer = data.get('referer')
+    if not url:
+        return jsonify({'error': 'Falta la URL del servidor'}), 400
+
+    now = time.time()
+    with _quality_lock:
+        cached = _quality_cache.get(url)
+    if cached and now - cached['at'] < cached.get('ttl', QUALITY_TTL):
+        return jsonify(cached['value'])
+
+    try:
+        found = resolver.resolve(url, timeout=14, referer=referer, fast=True)
+        if not found or not found.get('stream'):
+            # Un reintento: algunos reproductores fallan la primera carga
+            found = resolver.resolve(url, timeout=14, referer=referer, fast=True)
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({'error': str(exc)[:160]})
+
+    if not found or not found.get('stream'):
+        info = {'error': 'no se pudo abrir el reproductor'}
+        with _quality_lock:
+            _quality_cache[url] = {'at': now, 'value': info, 'ttl': 300}
+        return jsonify(info)
+
+    info = quality.probe_stream(
+        found['stream'],
+        referer=found.get('referer'),
+        user_agent=found.get('user_agent'),
+    )
+    if info.get('best_height'):
+        info['label'] = quality.label(info['best_height'])
+    info['embed'] = url
+
+    with _quality_lock:
+        _quality_cache[url] = {'at': now, 'value': info, 'ttl': QUALITY_TTL}
+    return jsonify(info)
+
+
 @app.route('/api/download', methods=['POST'])
 def api_download():
     data = request.get_json(silent=True) or {}
-    title = (data.get('title') or 'Sin título').strip()
+    title = (data.get('title') or 'Sin tÃ­tulo').strip()
     year = (data.get('year') or '').strip()
     urls = data.get('urls') or []
     referer = data.get('referer')
@@ -124,6 +175,7 @@ def _job_public(job):
         'total_mb': round(job['total'] / (1024 ** 2), 1) if job['total'] else 0,
         'speed': job['speed'],
         'eta': job['eta'],
+        'resolution': job.get('resolution') or '',
         'file': job['file'],
         'error': job['error'],
         'log': job['log'][-6:],

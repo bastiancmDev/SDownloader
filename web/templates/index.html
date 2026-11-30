@@ -38,6 +38,10 @@
   .server-item:hover { border-color: var(--red); }
   .lang-dot { font-size: .68rem; padding: .15rem .45rem; border-radius: 999px; background: #3a3a3a; color: #ddd; }
   .lang-dot.lat { background: #14532d; color: #86efac; }
+  .quality { margin-left: .35rem; font-weight: 400; }
+  .q-badge { font-size: .66rem; padding: .15rem .45rem; border-radius: 999px;
+             background: #1e3a5f; color: #93c5fd; border: 1px solid #2a4a73; }
+  .q-badge.q-none { background: #3a2a2a; color: #b08a8a; border-color: #553333; }
   .tab-btn { color: #bbb; background: none; border: 0; border-bottom: 2px solid transparent; padding: .55rem .9rem; font-weight: 600; }
   .tab-btn.active { color: #fff; border-bottom-color: var(--red); }
   .job { background: #232323; border: 1px solid #333; border-radius: 10px; padding: .75rem .9rem; margin-bottom: .65rem; }
@@ -210,7 +214,9 @@ async function openServers(movie) {
     body.innerHTML = servers.map((s, i) => `
       <div class="server-item">
         <div>
-          <div class="fw-semibold">${escapeHtml(s.name)}</div>
+          <div class="fw-semibold">${escapeHtml(s.name)}
+            <span class="quality" id="q-${i}"><span class="spinner-border spinner-border-sm"></span></span>
+          </div>
           <span class="lang-dot ${s.lang === 'Latino' ? 'lat' : ''}">${escapeHtml(s.lang)}</span>
         </div>
         <button class="btn btn-red btn-sm" data-i="${i}">
@@ -223,9 +229,46 @@ async function openServers(movie) {
       btn.onclick = () => startDownload(movie, [servers[+btn.dataset.i].url]);
     });
     document.getElementById('dl-all').onclick = () => startDownload(movie, servers.map(s => s.url));
+
+    // Sondear la resolución de cada servidor en segundo plano
+    probeQualities(servers);
   } catch (err) {
     body.innerHTML = `<div class="text-danger small">${escapeHtml(String(err.message || err))}</div>`;
   }
+}
+
+/* ---------- calidad por servidor ---------- */
+async function probeQualities(servers) {
+  const queue = servers.map((s, i) => ({ s, i }));
+  const workers = [];
+  const CONCURRENCY = 3;
+
+  async function worker() {
+    while (queue.length) {
+      const { s, i } = queue.shift();
+      const slot = document.getElementById('q-' + i);
+      if (!slot) continue;
+      try {
+        const r = await fetch('/api/quality', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: s.url })
+        });
+        const d = await r.json();
+        if (d.label) {
+          const size = d.size_gb ? ` · ~${d.size_gb} GB` : '';
+          slot.innerHTML = `<span class="q-badge" title="${escapeHtml(d.heights.map(h => h + 'p').join(', '))}">${escapeHtml(d.label)}${size}</span>`;
+        } else {
+          slot.innerHTML = '<span class="q-badge q-none" title="No se pudo leer">?</span>';
+        }
+      } catch (e) {
+        slot.innerHTML = '<span class="q-badge q-none">?</span>';
+      }
+    }
+  }
+
+  for (let k = 0; k < Math.min(CONCURRENCY, servers.length); k++) workers.push(worker());
+  await Promise.all(workers);
 }
 
 /* ---------- descargar ---------- */
@@ -268,6 +311,7 @@ function renderJobs(jobs) {
     const pct = j.percent || 0;
     const bar = `<div class="progress mb-1"><div class="progress-bar" style="width:${pct}%">${pct}%</div></div>`;
     const info = [];
+    if (j.resolution) info.push('<span class="q-badge">' + j.resolution + '</span>');
     if (j.total_mb) info.push(`${j.downloaded_mb} / ${j.total_mb} MB`);
     else if (j.downloaded_mb) info.push(`${j.downloaded_mb} MB`);
     if (j.speed) info.push(j.speed);

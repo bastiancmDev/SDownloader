@@ -112,6 +112,32 @@ def _candidate_links(page):
     return out
 
 
+PLAY_SELECTORS = (
+    '.plyr__control--overlaid',
+    '.jw-icon-display',
+    '.vjs-big-play-button',
+    '.play-btn',
+    '[class*="play"]',
+)
+
+
+def _try_play(page):
+    """Pulsa el botón de play real (no un anuncio) o, si no, el centro."""
+    for selector in PLAY_SELECTORS:
+        try:
+            element = page.query_selector(selector)
+            if element and element.is_visible():
+                element.click(timeout=1500)
+                return True
+        except Exception:
+            continue
+    try:
+        page.mouse.click(640, 360)
+    except Exception:
+        pass
+    return False
+
+
 def _unwrap(embed_url):
     """
     Convierte intermediarios conocidos en la URL del host real.
@@ -130,17 +156,36 @@ def _unwrap(embed_url):
     return embed_url, None
 
 
-def resolve(embed_url, timeout=45, referer=None, click=True):
+def resolve(embed_url, timeout=45, referer=None, click=True, fast=False):
     """
     Abre `embed_url` y devuelve el primer stream de vídeo real.
 
     Si la página es en realidad una lista de servidores (fiuxy, cuevana…),
     navega al primero y sigue esperando.
 
+    `fast=True` acorta los tiempos (para sondear calidad sin esperar de más).
+
     Retorna dict: {'stream': url, 'referer': ..., 'user_agent': ...} o None.
     """
     embed_url, pre_referer = _unwrap(embed_url)
     referer = referer or pre_referer
+
+    # Algunos hosts exponen el MP4 en el HTML: sin navegador de por medio.
+    try:
+        import sources
+        direct = sources.direct_stream(embed_url)
+        if direct and not sources.verify_direct(direct, referer=referer or embed_url):
+            direct = None
+    except Exception:
+        direct = None
+    if direct:
+        return {
+            'stream': direct,
+            'referer': referer or embed_url,
+            'user_agent': UA,
+            'title': '',
+            'is_hls': '.m3u8' in direct,
+        }
 
     browser = _Browser.get()
     context = browser.new_context(
@@ -156,8 +201,9 @@ def resolve(embed_url, timeout=45, referer=None, click=True):
         if '.m3u8' in url:
             if not _is_ad(url):
                 hls.append(url)
-        elif '.mp4' in url and not _is_ad(url):
-            mp4.append(url)
+        elif any(k in url for k in ('.mp4', 'get_video', '/dl?op=', 'videoplayback')):
+            if not _is_ad(url):
+                mp4.append(url)
 
     page.on('request', on_request)
 
@@ -167,42 +213,54 @@ def resolve(embed_url, timeout=45, referer=None, click=True):
             page.wait_for_timeout(400)
 
     try:
-        page.goto(embed_url, timeout=30000, wait_until='domcontentloaded')
+        page.goto(embed_url, timeout=15000 if fast else 30000, wait_until='domcontentloaded')
     except Exception:
         pass  # algunos reproductores no terminan de cargar nunca
 
     if click:
         # Los reproductores requieren un gesto para arrancar el vídeo.
-        for _ in range(3):
-            try:
-                page.mouse.click(640, 360)
-            except Exception:
-                pass
-            page.wait_for_timeout(1500)
+        for _ in range(1 if fast else 3):
+            _try_play(page)
+            page.wait_for_timeout(1200 if fast else 1500)
 
     wait_for_media(timeout)
 
     # Página-listado: entrar al primer servidor y seguir esperando.
     if not hls and not mp4:
-        for candidate in _candidate_links(page)[:3]:
+        for candidate in _candidate_links(page)[:1 if fast else 3]:
             if candidate.rstrip('/') == embed_url.rstrip('/'):
                 continue
             try:
-                page.goto(candidate, timeout=30000, wait_until='domcontentloaded')
+                page.goto(candidate, timeout=15000 if fast else 20000, wait_until='domcontentloaded')
             except Exception:
                 continue
-            for _ in range(2):
-                try:
-                    page.mouse.click(640, 360)
-                except Exception:
-                    pass
-                page.wait_for_timeout(1200)
-            wait_for_media(20)
+            for _ in range(1 if fast else 2):
+                _try_play(page)
+                page.wait_for_timeout(1000)
+            wait_for_media(8 if fast else 20)
             if hls or mp4:
                 break
 
     page_referer = page.url or embed_url
     page_title = ''
+
+    # Último recurso: leer el src real del <video> ya montado
+    if not hls and not mp4:
+        try:
+            srcs = page.evaluate("""() => {
+                const out = [];
+                document.querySelectorAll('video, source').forEach(v => {
+                    const s = v.currentSrc || v.src;
+                    if (s && /^https?:/i.test(s)) out.push(s);
+                });
+                return out;
+            }""")
+            for src in (srcs or []):
+                if not _is_ad(src):
+                    mp4.append(src)
+        except Exception:
+            pass
+
     try:
         page_title = page.title() or ''
     except Exception:
